@@ -6,8 +6,9 @@ import logging
 
 from ical.calendar import Calendar
 from ical.calendar_stream import IcsCalendarStream
-from ical.store import TodoStore
+from ical.store import EventStoreError, TodoStore
 from ical.todo import Todo, TodoStatus
+from ical.types import Range, Recur
 
 from homeassistant.components.todo import (
     TodoItem,
@@ -90,8 +91,8 @@ async def async_setup_entry(
         await entity.async_save()
 
 
-def _convert_item(item: TodoItem) -> Todo:
-    """Convert a HomeAssistant TodoItem to an ical Todo."""
+def _parse_item(item: TodoItem) -> Todo:
+    """Parse an ical Todo from a home assistant TodoItem."""
     todo = Todo()
     if item.uid:
         todo.uid = item.uid
@@ -99,6 +100,10 @@ def _convert_item(item: TodoItem) -> Todo:
         todo.summary = item.summary
     if item.status:
         todo.status = ICS_TODO_STATUS_MAP_INV[item.status]
+    if item.rrule:
+        todo.rrule = Recur.from_rrule(item.rrule)
+    if item.recurrence_id:
+        todo.recurrence_id = item.recurrence_id
     todo.due = item.due
     if todo.due and not isinstance(todo.due, datetime.datetime):
         todo.due += datetime.timedelta(days=1)
@@ -160,19 +165,36 @@ class LocalTodoListEntity(TodoListEntity):
 
     async def async_create_todo_item(self, item: TodoItem) -> None:
         """Add an item to the To-do list."""
-        todo = _convert_item(item)
+        todo = _parse_item(item)
         async with self._calendar_lock:
             todo_store = self._new_todo_store()
             await self.hass.async_add_executor_job(todo_store.add, todo)
             await self.async_save()
         await self.async_update_ha_state(force_refresh=True)
 
-    async def async_update_todo_item(self, item: TodoItem) -> None:
+    async def async_update_todo_item(
+        self,
+        item: TodoItem,
+        recurrence_id: str | None = None,
+        recurrence_range: str | None = None,
+    ) -> None:
         """Update an item to the To-do list."""
-        todo = _convert_item(item)
+        todo = _parse_item(item)
+        range_value: Range = Range.NONE
+        if recurrence_range == Range.THIS_AND_FUTURE:
+            range_value = Range.THIS_AND_FUTURE
         async with self._calendar_lock:
             todo_store = self._new_todo_store()
-            await self.hass.async_add_executor_job(todo_store.edit, todo.uid, todo)
+
+            def apply_update() -> None:
+                try:
+                    todo_store.edit(todo.uid, todo, recurrence_id, range_value)
+                except EventStoreError as err:
+                    raise HomeAssistantError(
+                        f"Error while updating todo: {err}"
+                    ) from err
+
+            await self.hass.async_add_executor_job(apply_update)
             await self.async_save()
         await self.async_update_ha_state(force_refresh=True)
 
@@ -184,6 +206,27 @@ class LocalTodoListEntity(TodoListEntity):
                 store.delete(uid)
             await self.async_save()
         await self.async_update_ha_state(force_refresh=True)
+
+    async def async_delete_todo_item(
+        self,
+        uid: str,
+        recurrence_id: str | None = None,
+        recurrence_range: str | None = None,
+    ) -> None:
+        """Delete an item from the To-do list."""
+        store = self._new_todo_store()
+        range_value: Range = Range.NONE
+        if recurrence_range == Range.THIS_AND_FUTURE:
+            range_value = Range.THIS_AND_FUTURE
+        async with self._calendar_lock:
+            try:
+                store.delete(uid, recurrence_id, range_value)
+            except EventStoreError as err:
+                raise HomeAssistantError(f"Error while deleting todo: {err}") from err
+            await self.async_save()
+        return await super().async_delete_todo_item(
+            uid, recurrence_id, recurrence_range
+        )
 
     async def async_move_todo_item(
         self, uid: str, previous_uid: str | None = None

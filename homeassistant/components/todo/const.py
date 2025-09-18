@@ -23,6 +23,10 @@ ATTR_ITEM = "item"
 ATTR_RENAME = "rename"
 ATTR_STATUS = "status"
 
+EVENT_RECURRENCE_ID = "recurrence_id"
+EVENT_RECURRENCE_RANGE = "recurrence_range"
+EVENT_RRULE = "rrule"
+
 
 class TodoServices(StrEnum):
     """Services for the To-do integration."""

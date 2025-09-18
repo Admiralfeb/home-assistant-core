@@ -40,6 +40,7 @@ from .const import (
     ATTR_STATUS,
     DATA_COMPONENT,
     DOMAIN,
+    EVENT_RECURRENCE_ID,
     TodoItemStatus,
     TodoListEntityFeature,
     TodoServices,
@@ -227,6 +228,12 @@ class TodoItem:
     description: str | None = None
     """A more complete description than that provided by the summary."""
 
+    recurrence_id: str | None = None
+    """The recurrence ID for recurring To-do items."""
+
+    rrule: str | None = None
+    """The recurrence rule for recurring To-do items."""
+
 
 CACHED_PROPERTIES_WITH_ATTR_ = {
     "todo_items",
@@ -256,8 +263,22 @@ class TodoListEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         """Add an item to the To-do list."""
         raise NotImplementedError
 
-    async def async_update_todo_item(self, item: TodoItem) -> None:
+    async def async_update_todo_item(
+        self,
+        item: TodoItem,
+        recurrence_id: str | None = None,
+        recurrence_range: str | None = None,
+    ) -> None:
         """Update an item in the To-do list."""
+        raise NotImplementedError
+
+    async def async_delete_todo_item(
+        self,
+        uid: str,
+        recurrence_id: str | None = None,
+        recurrence_range: str | None = None,
+    ) -> None:
+        """Delete a To-do item from the To-do list."""
         raise NotImplementedError
 
     async def async_delete_todo_items(self, uids: list[str]) -> None:
@@ -316,10 +337,18 @@ class TodoListEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
         self.async_update_listeners()
 
 
+def _empty_as_none(value: str | None) -> str | None:
+    """Convert any empty string values to None."""
+    return value or None
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "todo/item/subscribe",
         vol.Required("entity_id"): cv.entity_domain(DOMAIN),
+        vol.Optional(EVENT_RECURRENCE_ID): vol.Any(
+            vol.All(cv.string, _empty_as_none), None
+        ),
     }
 )
 @websocket_api.async_response
